@@ -1,0 +1,109 @@
+name: Build Linux x86_64 Schema 30 CLI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - build/schema30-linux-x86_64
+
+permissions:
+  contents: write
+
+concurrency:
+  group: schema30-linux-x86_64
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Debian-compatible Linux x86_64 build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout fixed upstream commit
+        uses: actions/checkout@v4
+        with:
+          ref: bc8dfab9c1896314132a202042fa70adcca04f41
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Verify source and schema migrations
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "bc8dfab9c1896314132a202042fa70adcca04f41"
+          grep -q 'SCHEMA_VERSION: i32 = 30' src-tauri/src/database/mod.rs
+          grep -q 'fn schema_migration_upstream_v18_through_v30_preserves_data_and_is_idempotent' src-tauri/src/database/tests.rs
+          grep -q 'fn import_sql_accepts_desktop_schema_28_through_30' src-tauri/src/database/tests.rs
+
+      - name: Run schema migration and restore compatibility tests
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+        run: |
+          cargo test --locked --lib schema_migration_upstream_v18_through_v30_preserves_data_and_is_idempotent -- --exact --nocapture
+          cargo test --locked --lib import_sql_accepts_desktop_schema_28_through_30 -- --exact --nocapture
+
+      - name: Build release binary
+        working-directory: src-tauri
+        run: cargo build --locked --release --bin cc-switch
+
+      - name: Verify and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          install -m 0755 src-tauri/target/release/cc-switch dist/cc-switch
+          file dist/cc-switch
+          ldd dist/cc-switch
+          dist/cc-switch --version
+          rustc --version
+          cat > dist/BUILD-INFO.txt <<'EOF'
+          Project: SaladDay/cc-switch-cli
+          Source commit: bc8dfab9c1896314132a202042fa70adcca04f41
+          Target: x86_64-unknown-linux-gnu
+          Build runner: Ubuntu 22.04 (glibc)
+          Rust toolchain: 1.91.1
+          SQLite SCHEMA_VERSION: 30
+          Included migrations: 26->27->28->29->30
+          Binary: cc-switch
+          This build does not install or modify any existing CC Switch configuration.
+          EOF
+          tar -C dist -czf cc-switch-cli-schema30-linux-x86_64.tar.gz cc-switch BUILD-INFO.txt
+          sha256sum cc-switch-cli-schema30-linux-x86_64.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          ls -lh cc-switch-cli-schema30-linux-x86_64.tar.gz SHA256SUMS
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cc-switch-cli-schema30-linux-x86_64
+          path: |
+            cc-switch-cli-schema30-linux-x86_64.tar.gz
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish public prerelease asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: schema30-build-bc8dfab
+          name: CC Switch CLI Schema 30 Linux x86_64 (bc8dfab)
+          prerelease: true
+          make_latest: false
+          target_commitish: bc8dfab9c1896314132a202042fa70adcca04f41
+          files: |
+            cc-switch-cli-schema30-linux-x86_64.tar.gz
+            SHA256SUMS
+          body: |
+            Experimental Linux x86_64 build for Debian 13 / glibc.
+            Source commit: bc8dfab9c1896314132a202042fa70adcca04f41
+            SQLite schema support: 30 (migrations 26 through 30).
+            Built with Rust 1.91.1 on Ubuntu 22.04.
+            Validate the checksum before installation.
