@@ -47,8 +47,8 @@ jobs:
         env:
           RUST_TEST_THREADS: "1"
         run: |
-          cargo test --locked --lib schema_migration_upstream_v18_through_v30_preserves_data_and_is_idempotent -- --exact --nocapture
-          cargo test --locked --lib import_sql_accepts_desktop_schema_28_through_30 -- --exact --nocapture
+          cargo test --locked --lib schema_migration_upstream_v18_through_v30_preserves_data_and_is_idempotent -- --nocapture
+          cargo test --locked --lib import_sql_accepts_desktop_schema_28_through_30 -- --nocapture
 
       - name: Build release binary
         working-directory: src-tauri
